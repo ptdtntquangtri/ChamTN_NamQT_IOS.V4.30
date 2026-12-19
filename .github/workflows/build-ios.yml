@@ -1,0 +1,73 @@
+name: Build iOS IPA
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main, master ]
+
+jobs:
+  build-ios:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Kiểm tra phiên bản Xcode
+        run: xcodebuild -version
+
+      - name: Tìm hoặc tự giải nén dự án iOS (.swiftpm)
+        run: |
+          PKG=$(find . -maxdepth 4 -name "Package.swift" | head -n 1)
+          if [ -z "$PKG" ]; then
+            ZIP_FILE=$(ls -t *iOS*.zip *.zip 2>/dev/null | head -n 1 || true)
+            if [ -n "$ZIP_FILE" ]; then
+              echo "Tìm thấy file ZIP iOS: $ZIP_FILE -> tự giải nén..."
+              mkdir -p _unzipped_ios
+              unzip -oq "$ZIP_FILE" -d _unzipped_ios
+              PKG=$(find _unzipped_ios -maxdepth 4 -name "Package.swift" | head -n 1)
+            fi
+          fi
+          if [ -z "$PKG" ]; then
+            echo "❌ Không tìm thấy ChamPhieu.swiftpm hoặc file ChamTN_NamQT-iOS-v2.2.zip!"
+            find . -maxdepth 3 -not -path '*/.*'
+            exit 1
+          fi
+          DIR=$(dirname "$PKG")
+          echo "Thư mục dự án iOS: $DIR"
+          echo "IOS_DIR=$DIR" >> "$GITHUB_ENV"
+
+      - name: Biên dịch ứng dụng iOS (Release, chưa ký)
+        run: |
+          cd "$IOS_DIR"
+          xcodebuild -list || true
+          xcodebuild \
+            -scheme ChamTN_NamQT \
+            -destination "generic/platform=iOS" \
+            -configuration Release \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build
+
+      - name: Đóng gói thành file .ipa
+        run: |
+          APP_PATH=$(find "$RUNNER_TEMP/DerivedData/Build/Products" -maxdepth 4 -name "*.app" | head -n 1)
+          if [ -z "$APP_PATH" ]; then
+            echo "❌ Không tìm thấy file .app sau khi build!"
+            find "$RUNNER_TEMP/DerivedData/Build/Products" -maxdepth 4
+            exit 1
+          fi
+          echo "Tìm thấy app: $APP_PATH"
+          rm -rf "$RUNNER_TEMP/ipa_stage"
+          mkdir -p "$RUNNER_TEMP/ipa_stage/Payload"
+          cp -R "$APP_PATH" "$RUNNER_TEMP/ipa_stage/Payload/"
+          cd "$RUNNER_TEMP/ipa_stage"
+          zip -qr "$GITHUB_WORKSPACE/ChamTN_NamQT-4.30.ipa" Payload
+          ls -lh "$GITHUB_WORKSPACE/ChamTN_NamQT-4.30.ipa"
+
+      - name: Tải file .ipa lên Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: ChamTN_NamQT-4.30-IPA
+          path: ChamTN_NamQT-4.30.ipa
